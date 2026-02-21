@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BusTrack Live</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Syne:wght@400;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<!-- Firebase -->
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+  import { getDatabase, ref, set, onValue, remove, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
+
+  // ======================================================
+  // CONFIGURE YOUR FIREBASE HERE
+  // Go to https://console.firebase.google.com
+  // Create a project → Realtime Database → Get config
+  // ======================================================
+  const firebaseConfig = {
+    apiKey: "YOUR_API_KEY",
+    authDomain: "YOUR_PROJECT.firebaseapp.com",
+    databaseURL: "https://YOUR_PROJECT-default-rtdb.firebaseio.com",
+    projectId: "YOUR_PROJECT_ID",
+    storageBucket: "YOUR_PROJECT.appspot.com",
+    messagingSenderId: "YOUR_SENDER_ID",
+    appId: "YOUR_APP_ID"
+  };
+
+  const app = initializeApp(firebaseConfig);
+  const db = getDatabase(app);
+
+  window._firebase = { db, ref, set, onValue, remove, serverTimestamp };
+  window.dispatchEvent(new Event('firebase-ready'));
+</script>
+<style>
+  :root {
+    --bg: #f0f4f8;
+    --surface: #ffffff;
+    --surface2: #f8fafc;
+    --accent: #e67e00;
+    --accent2: #059669;
+    --danger: #dc2626;
+    --text: #1e293b;
+    --muted: #64748b;
+    --border: #e2e8f0;
+    --shadow: 0 1px 6px rgba(0,0,0,.08);
+    --radius: 12px;
+    --font-display: 'Syne', sans-serif;
+    --font-mono: 'Space Mono', monospace;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-display);
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 12px 20px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    box-shadow: 0 1px 8px rgba(0,0,0,.06);
+    z-index: 1000;
+    flex-shrink: 0;
+  }
+
+  .logo { font-size: 20px; font-weight: 800; letter-spacing: -0.5px; color: var(--text); }
+  .logo span { color: var(--accent); }
+
+  .live-dot {
+    width: 8px; height: 8px;
+    background: var(--accent2);
+    border-radius: 50%;
+    animation: pulse 1.5s infinite;
+    flex-shrink: 0;
+  }
+  @keyframes pulse {
+    0%,100% { opacity:1; transform:scale(1); box-shadow:0 0 0 0 rgba(5,150,105,.4); }
+    50% { opacity:.8; transform:scale(1.1); box-shadow:0 0 0 6px rgba(5,150,105,0); }
+  }
+
+  .live-label { font-size: 11px; color: var(--accent2); font-family: var(--font-mono); font-weight: 700; letter-spacing: 1px; }
+  header .spacer { flex: 1; }
+  .bus-count { font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+  .bus-count strong { color: var(--accent); }
+
+  .main { flex: 1; display: flex; overflow: hidden; }
+
+  .sidebar {
+    width: 320px;
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    flex-shrink: 0;
+    box-shadow: 2px 0 10px rgba(0,0,0,.04);
+  }
+
+  .sidebar-top {
+    padding: 16px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .sidebar-top h2 {
+    font-size: 12px;
+    font-family: var(--font-mono);
+    color: var(--muted);
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    margin-bottom: 12px;
+  }
+
+  .share-form { display: flex; flex-direction: column; gap: 10px; }
+
+  label { font-size: 12px; color: var(--muted); font-family: var(--font-mono); display: block; margin-bottom: 4px; }
+
+  input, select {
+    background: var(--surface2);
+    border: 1.5px solid var(--border);
+    color: var(--text);
+    padding: 9px 12px;
+    border-radius: 8px;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    width: 100%;
+    outline: none;
+    transition: border-color .2s, box-shadow .2s;
+  }
+  input:focus, select:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(230,126,0,.1);
+  }
+  input::placeholder { color: #cbd5e1; }
+
+  .row2 { display: flex; gap: 8px; }
+  .row2 > * { flex: 1; }
+
+  .btn {
+    padding: 11px 16px;
+    border-radius: 8px;
+    border: none;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all .2s;
+    letter-spacing: .5px;
+  }
+  .btn-share {
+    background: var(--accent);
+    color: #fff;
+    width: 100%;
+    box-shadow: 0 2px 8px rgba(230,126,0,.28);
+  }
+  .btn-share:hover { background: #c96e00; transform: translateY(-1px); box-shadow: 0 4px 14px rgba(230,126,0,.35); }
+  .btn-stop { background: var(--danger); color: #fff; width: 100%; box-shadow: 0 2px 8px rgba(220,38,38,.2); }
+  .btn-stop:hover { background: #b91c1c; }
+
+  .status-msg {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 8px 10px;
+    border-radius: 6px;
+    background: var(--surface2);
+    color: var(--muted);
+    display: none;
+    border: 1px solid var(--border);
+  }
+  .status-msg.active { display: block; color: var(--accent2); background: #ecfdf5; border-color: #a7f3d0; }
+  .status-msg.error { display: block; color: var(--danger); background: #fef2f2; border-color: #fecaca; }
+
+  .filter-bar {
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    background: #fafbfc;
+  }
+  .filter-bar label { font-size: 13px; color: var(--muted); margin: 0; }
+  .filter-bar input { flex:1; padding: 7px 10px; font-size: 12px; background: #fff; }
+
+  .bus-list-header {
+    padding: 8px 16px;
+    font-size: 11px;
+    font-family: var(--font-mono);
+    color: var(--muted);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    background: #fafbfc;
+  }
+
+  .bus-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px;
+    background: var(--bg);
+  }
+  .bus-list::-webkit-scrollbar { width: 4px; }
+  .bus-list::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+  .bus-item {
+    background: var(--surface);
+    border: 1.5px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px;
+    margin-bottom: 8px;
+    cursor: pointer;
+    transition: all .18s;
+    position: relative;
+    overflow: hidden;
+    box-shadow: var(--shadow);
+  }
+  .bus-item:hover { border-color: var(--accent); transform: translateX(3px); box-shadow: 0 3px 14px rgba(0,0,0,.1); }
+  .bus-item.nearby { border-color: var(--accent2); }
+  .bus-item.nearby::before {
+    content: '';
+    position: absolute;
+    left: 0; top: 0; bottom: 0;
+    width: 4px;
+    background: var(--accent2);
+    border-radius: 4px 0 0 4px;
+  }
+
+  .bus-item-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+
+  .route-badge {
+    background: var(--accent);
+    color: #fff;
+    font-family: var(--font-mono);
+    font-weight: 700;
+    font-size: 13px;
+    padding: 3px 10px;
+    border-radius: 6px;
+  }
+
+  .nearby-badge {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--accent2);
+    background: #ecfdf5;
+    border: 1px solid #a7f3d0;
+    padding: 2px 8px;
+    border-radius: 4px;
+    letter-spacing: .5px;
+  }
+
+  .bus-name { font-size: 14px; font-weight: 700; margin-bottom: 4px; color: var(--text); }
+  .bus-meta { font-family: var(--font-mono); font-size: 11px; color: var(--muted); line-height: 1.7; }
+  .bus-meta span { color: var(--text); }
+
+  .empty-state {
+    text-align: center;
+    padding: 40px 20px;
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.8;
+  }
+
+  #map { flex: 1; z-index: 1; }
+
+  .toast {
+    position: fixed;
+    bottom: 24px;
+    left: 50%;
+    transform: translateX(-50%) translateY(80px);
+    background: #1e293b;
+    color: #f8fafc;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    padding: 12px 22px;
+    border-radius: 10px;
+    z-index: 9999;
+    transition: transform .3s ease;
+    white-space: nowrap;
+    box-shadow: 0 4px 20px rgba(0,0,0,.2);
+  }
+  .toast.show { transform: translateX(-50%) translateY(0); }
+
+  .leaflet-popup-content-wrapper {
+    background: #fff !important;
+    color: #1e293b !important;
+    border: 1.5px solid #e2e8f0 !important;
+    border-radius: 10px !important;
+    font-family: 'Space Mono', monospace !important;
+    font-size: 13px !important;
+    box-shadow: 0 4px 20px rgba(0,0,0,.12) !important;
+  }
+  .leaflet-popup-tip { background: #fff !important; }
+
+  @media (max-width: 640px) {
+    .sidebar { width: 100%; height: 50vh; border-right: none; border-bottom: 1px solid var(--border); }
+    .main { flex-direction: column; }
+    #map { height: 50vh; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">Bus<span>Track</span></div>
+  <div class="live-dot"></div>
+  <div class="live-label">LIVE</div>
+  <div class="spacer"></div>
+  <div class="bus-count" id="busCount">Loading...</div>
+</header>
+
+<div class="main">
+  <div class="sidebar">
+    <div class="sidebar-top">
+      <h2>📍 Share Your Bus</h2>
+      <div class="share-form">
+        <div>
+          <label>Bus Route Number *</label>
+          <input id="routeNum" type="text" placeholder="e.g. 120, 47B, X5" maxlength="10">
+        </div>
+        <div>
+          <label>Bus Name / Description *</label>
+          <input id="busName" type="text" placeholder="e.g. Negombo → Colombo" maxlength="50">
+        </div>
+        <div class="row2">
+          <div>
+            <label>Direction</label>
+            <select id="direction">
+              <option value="">Any</option>
+              <option>Northbound</option>
+              <option>Southbound</option>
+              <option>Eastbound</option>
+              <option>Westbound</option>
+              <option>Inbound</option>
+              <option>Outbound</option>
+            </select>
+          </div>
+          <div>
+            <label>Seats</label>
+            <select id="seats">
+              <option value="">Unknown</option>
+              <option>Full</option>
+              <option>Few seats</option>
+              <option>Half empty</option>
+              <option>Empty</option>
+            </select>
+          </div>
+        </div>
+        <div id="shareStatus" class="status-msg"></div>
+        <button id="shareBtn" class="btn btn-share">📡 Share My Location</button>
+        <button id="stopBtn" class="btn btn-stop" style="display:none">⛔ Stop Sharing</button>
+      </div>
+    </div>
+
+    <div class="filter-bar">
+      <label>🔍</label>
+      <input id="filterInput" type="text" placeholder="Filter by route or name...">
+    </div>
+
+    <div class="bus-list-header">
+      <span id="nearbyCount">0 nearby (&lt;1km)</span>
+      <span id="totalCount">0 total</span>
+    </div>
+
+    <div class="bus-list" id="busList">
+      <div class="empty-state">No buses shared yet.<br>Be the first to share your bus!</div>
+    </div>
+  </div>
+
+  <div id="map"></div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const map = L.map('map', { zoomControl: true }).setView([7.2906, 80.6337], 8);
+
+L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/">CARTO</a>',
+  subdomains: 'abcd', maxZoom: 19
+}).addTo(map);
+
+function busIcon(route, isMe = false) {
+  const bg = isMe ? '#e67e00' : '#059669';
+  const borderCol = isMe ? '#fff3e0' : '#d1fae5';
+  return L.divIcon({
+    html: `<div style="background:${bg};color:#fff;font-family:'Space Mono',monospace;font-weight:700;font-size:11px;padding:4px 9px;border-radius:7px;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.18);border:2px solid ${borderCol};min-width:30px;text-align:center;">${route}</div>`,
+    className: '', iconAnchor: [20, 12]
+  });
+}
+
+let myMarker = null, myCircle = null;
+const busMarkers = {};
+let myUid = null, watchId = null, myPos = null, allBuses = {};
+
+function haversine(lat1, lng1, lat2, lng2) {
+  const R = 6371000, dLat = (lat2-lat1)*Math.PI/180, dLng = (lng2-lng1)*Math.PI/180;
+  const a = Math.sin(dLat/2)**2 + Math.cos(lat1*Math.PI/180)*Math.cos(lat2*Math.PI/180)*Math.sin(dLng/2)**2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+}
+
+function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2); }
+
+function showToast(msg, duration = 3000) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), duration);
+}
+
+function timeAgo(ts) {
+  if (!ts) return 'just now';
+  const s = Math.floor((Date.now() - ts) / 1000);
+  if (s < 60) return `${s}s ago`;
+  if (s < 3600) return `${Math.floor(s/60)}m ago`;
+  return `${Math.floor(s/3600)}h ago`;
+}
+
+function renderList() {
+  const filter = document.getElementById('filterInput').value.toLowerCase();
+  const list = document.getElementById('busList');
+  const filtered = Object.values(allBuses).filter(b =>
+    !filter || b.route.toLowerCase().includes(filter) || b.name.toLowerCase().includes(filter)
+  ).sort((a, b) => {
+    const aN = a._dist !== undefined && a._dist < 1000;
+    const bN = b._dist !== undefined && b._dist < 1000;
+    if (aN && !bN) return -1; if (!aN && bN) return 1;
+    return (b.ts||0) - (a.ts||0);
+  });
+
+  const nearby = filtered.filter(b => b._dist !== undefined && b._dist < 1000);
+  document.getElementById('nearbyCount').textContent = `${nearby.length} nearby (<1km)`;
+  document.getElementById('totalCount').textContent = `${filtered.length} total`;
+  document.getElementById('busCount').innerHTML = `<strong>${filtered.length}</strong> buses live`;
+
+  if (!filtered.length) {
+    list.innerHTML = `<div class="empty-state">No buses found.<br>Try clearing the filter.</div>`;
+    return;
+  }
+
+  list.innerHTML = filtered.map(b => {
+    const distText = b._dist !== undefined
+      ? (b._dist < 1000 ? `${Math.round(b._dist)}m away` : `${(b._dist/1000).toFixed(1)}km away`)
+      : 'Distance unknown';
+    const isNear = b._dist !== undefined && b._dist < 1000;
+    const isMe = b.uid === myUid;
+    return `<div class="bus-item ${isNear?'nearby':''}" onclick="focusBus('${b.uid}')">
+      <div class="bus-item-top">
+        <div class="route-badge">${b.route}</div>
+        ${isNear ? '<div class="nearby-badge">📍 NEARBY</div>' : ''}
+        ${isMe ? '<div class="nearby-badge" style="color:#e67e00;background:#fff7ed;border-color:#fed7aa">YOU</div>' : ''}
+      </div>
+      <div class="bus-name">${b.name}</div>
+      <div class="bus-meta">
+        📍 <span>${distText}</span><br>
+        ${b.direction ? `↗️ ${b.direction}<br>` : ''}
+        ${b.seats ? `💺 ${b.seats}<br>` : ''}
+        🕐 <span>${timeAgo(b.ts)}</span>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function focusBus(id) {
+  const b = allBuses[id];
+  if (!b) return;
+  map.flyTo([b.lat, b.lng], 16, { duration: 1.2 });
+  if (busMarkers[id]) busMarkers[id].openPopup();
+}
+
+function updateMarkers() {
+  Object.keys(busMarkers).forEach(id => {
+    if (!allBuses[id]) { map.removeLayer(busMarkers[id]); delete busMarkers[id]; }
+  });
+  Object.keys(allBuses).forEach(id => {
+    const b = allBuses[id], isMe = id === myUid;
+    const icon = busIcon(b.route, isMe);
+    const popup = `<b style="font-size:15px;color:#1e293b">Route ${b.route}</b><br><span style="color:#374151">${b.name}</span><br>${b.direction?`↗️ ${b.direction}<br>`:''}${b.seats?`💺 ${b.seats}<br>`:''}<span style="color:#94a3b8;font-size:11px">Updated ${timeAgo(b.ts)}</span>`;
+    if (busMarkers[id]) { busMarkers[id].setLatLng([b.lat,b.lng]).setIcon(icon); busMarkers[id].getPopup()?.setContent(popup); }
+    else busMarkers[id] = L.marker([b.lat,b.lng],{icon}).addTo(map).bindPopup(popup);
+  });
+}
+
+function startListening() {
+  const { db, ref, onValue } = window._firebase;
+  onValue(ref(db, 'buses'), snapshot => {
+    const data = snapshot.val() || {}, now = Date.now();
+    allBuses = {};
+    Object.entries(data).forEach(([id, b]) => {
+      if (!b.ts || (now-b.ts) < 5*60*1000) {
+        if (myPos) b._dist = haversine(myPos.lat, myPos.lng, b.lat, b.lng);
+        b.uid = id; allBuses[id] = b;
+      }
+    });
+    updateMarkers(); renderList();
+  });
+}
+
+function getFormValues() {
+  return {
+    route: document.getElementById('routeNum').value.trim().toUpperCase(),
+    name: document.getElementById('busName').value.trim(),
+    direction: document.getElementById('direction').value,
+    seats: document.getElementById('seats').value,
+  };
+}
+
+async function publishLocation(pos) {
+  const { db, ref, set } = window._firebase;
+  const { route, name, direction, seats } = getFormValues();
+  await set(ref(db, `buses/${myUid}`), {
+    route, name, direction, seats,
+    lat: pos.coords.latitude, lng: pos.coords.longitude, ts: Date.now()
+  });
+}
+
+document.getElementById('shareBtn').addEventListener('click', () => {
+  const { route, name } = getFormValues();
+  if (!route || !name) { showToast('⚠️ Please fill in Route Number and Bus Name!'); return; }
+  if (!myUid) myUid = uid();
+  const statusEl = document.getElementById('shareStatus');
+  statusEl.textContent = '📡 Getting your location...';
+  statusEl.className = 'status-msg active';
+  if (!navigator.geolocation) { statusEl.textContent = '❌ Geolocation not supported.'; statusEl.className='status-msg error'; return; }
+  watchId = navigator.geolocation.watchPosition(pos => {
+    myPos = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+    publishLocation(pos);
+    if (!myMarker) {
+      myMarker = L.circleMarker([myPos.lat, myPos.lng], { radius:8, fillColor:'#e67e00', color:'#fff', weight:2, fillOpacity:1 }).addTo(map);
+      myCircle = L.circle([myPos.lat, myPos.lng], { radius:1000, color:'#e67e00', fillColor:'#e67e00', fillOpacity:0.07, weight:1.5 }).addTo(map);
+      map.flyTo([myPos.lat, myPos.lng], 15);
+    } else { myMarker.setLatLng([myPos.lat, myPos.lng]); myCircle.setLatLng([myPos.lat, myPos.lng]); }
+    Object.values(allBuses).forEach(b => { b._dist = haversine(myPos.lat, myPos.lng, b.lat, b.lng); });
+    renderList();
+    statusEl.textContent = `✅ Sharing live — Route ${getFormValues().route}`;
+    document.getElementById('shareBtn').style.display = 'none';
+    document.getElementById('stopBtn').style.display = 'block';
+    showToast('📡 Now sharing your bus location!');
+  }, err => {
+    statusEl.textContent = `❌ Location error: ${err.message}`;
+    statusEl.className = 'status-msg error';
+  }, { enableHighAccuracy: true, maximumAge: 5000 });
+});
+
+document.getElementById('stopBtn').addEventListener('click', () => {
+  if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; }
+  if (myUid && window._firebase) { const { db, ref, remove } = window._firebase; remove(ref(db, `buses/${myUid}`)); }
+  if (myMarker) { map.removeLayer(myMarker); myMarker = null; }
+  if (myCircle) { map.removeLayer(myCircle); myCircle = null; }
+  myUid = null;
+  document.getElementById('stopBtn').style.display = 'none';
+  document.getElementById('shareBtn').style.display = 'block';
+  document.getElementById('shareStatus').textContent = '';
+  document.getElementById('shareStatus').className = 'status-msg';
+  showToast('⛔ Stopped sharing your location.');
+});
+
+document.getElementById('filterInput').addEventListener('input', renderList);
+
+function startDemoMode() {
+  showToast('⚙️ Demo Mode: Configure Firebase to share live!', 5000);
+  const demo = [
+    { uid:'d1', route:'120', name:'Negombo → Colombo', direction:'Southbound', seats:'Few seats', lat:7.2095, lng:79.8350 },
+    { uid:'d2', route:'47B', name:'Colombo → Kandy', direction:'Eastbound', seats:'Half empty', lat:7.0873, lng:79.9745 },
+    { uid:'d3', route:'X5', name:'Airport Express', direction:'Inbound', seats:'Empty', lat:7.1810, lng:79.8839 },
+    { uid:'d4', route:'C1', name:'City Circle', direction:'Northbound', seats:'Full', lat:6.9271, lng:79.8612 },
+    { uid:'d5', route:'88', name:'Galle → Matara', direction:'Southbound', seats:'Few seats', lat:6.0329, lng:80.2168 },
+  ];
+  demo.forEach(b => { allBuses[b.uid] = { ...b, ts: Date.now() - Math.random()*120000 }; });
+  updateMarkers(); renderList();
+  document.getElementById('busCount').innerHTML = `<strong>${demo.length}</strong> buses (demo)`;
+  setInterval(() => {
+    demo.forEach(b => {
+      allBuses[b.uid].lat += (Math.random()-.5)*0.001;
+      allBuses[b.uid].lng += (Math.random()-.5)*0.001;
+      allBuses[b.uid].ts = Date.now();
+    });
+    updateMarkers(); renderList();
+  }, 4000);
+  document.getElementById('shareBtn').addEventListener('click', () => {
+    showToast('⚙️ Please configure Firebase to enable live sharing!', 4000);
+  });
+}
+
+window.addEventListener('firebase-ready', () => {
+  try { startListening(); } catch(e) { startDemoMode(); }
+});
+setTimeout(() => { if (!window._firebase) startDemoMode(); }, 3000);
+setInterval(renderList, 30000);
+</script>
+</body>
+</html>
